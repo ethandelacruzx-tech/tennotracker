@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -17,6 +16,7 @@
     }
     main { max-width: 600px; margin: auto; }
     h1 { margin-bottom: 4px; }
+    h3 { margin-top: 0; }
     .subtitle, .muted { color: #a1a1aa; }
     .card {
       background: #20232b;
@@ -25,14 +25,14 @@
       padding: 18px;
       margin-top: 18px;
     }
-    input, button {
+    input, select, button {
       width: 100%;
       padding: 14px;
       border-radius: 10px;
       font-size: 15px;
       margin-top: 10px;
     }
-    input {
+    input, select {
       background: #111318;
       color: white;
       border: 1px solid #454957;
@@ -45,45 +45,128 @@
       cursor: pointer;
     }
     button.secondary { background: #343844; color: white; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-    #status { color: #fbbf24; font-size: 14px; }
+    button:disabled { opacity: .55; cursor: wait; }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+      max-height: 420px;
+      overflow: auto;
+    }
+    #status, #updateStatus { color: #fbbf24; font-size: 14px; }
+    .hint { color: #a1a1aa; font-size: 13px; line-height: 1.5; }
+    label { display: block; margin-top: 12px; color: #d4d4d8; font-size: 14px; }
   </style>
 </head>
 <body>
   <main>
     <h1>TennoTracker</h1>
     <p class="subtitle">Your Android Warframe companion</p>
+
     <section class="card">
       <h3>Dashboard Access</h3>
-      <input
-        id="password"
-        type="password"
+      <input id="password" type="password"
         placeholder="Enter your dashboard password"
-        autocomplete="current-password"
-      >
-      <button onclick="loadProfile()">Connect & Refresh Profile</button>
+        autocomplete="current-password">
+      <button id="connectButton" onclick="loadProfile()">Connect & Refresh Profile</button>
       <p id="status">Not connected.</p>
     </section>
+
+    <section class="card">
+      <h3>Quick Update</h3>
+      <p class="hint">Connect first. Each update changes only the selected information and keeps unrelated profile data.</p>
+
+      <label for="action">What would you like to update?</label>
+      <select id="action" onchange="showFields()">
+        <option value="rank">Mastery Rank</option>
+        <option value="resource">Resource quantity</option>
+        <option value="inventory">Add inventory item</option>
+      </select>
+
+      <div id="rankFields">
+        <label for="masteryRank">New Mastery Rank</label>
+        <input id="masteryRank" type="number" min="0" max="100" step="1" placeholder="Example: 7">
+      </div>
+
+      <div id="resourceFields" hidden>
+        <label for="resourceName">Resource name</label>
+        <input id="resourceName" maxlength="100" placeholder="Example: Nano Spores">
+        <label for="resourceQuantity">New quantity</label>
+        <input id="resourceQuantity" type="number" min="0" step="1" placeholder="Example: 70000">
+      </div>
+
+      <div id="inventoryFields" hidden>
+        <label for="inventoryCategory">Inventory category</label>
+        <select id="inventoryCategory">
+          <option value="warframes">Warframes</option>
+          <option value="weapons">Weapons</option>
+          <option value="mods">Mods</option>
+          <option value="completedQuests">Completed quests</option>
+          <option value="goals">Goals</option>
+        </select>
+        <label for="inventoryItem">Item name</label>
+        <input id="inventoryItem" maxlength="200" placeholder="Example: Valkyr">
+      </div>
+
+      <button id="saveButton" onclick="saveUpdate()">Save Update</button>
+      <p id="updateStatus">Connect to your profile before saving updates.</p>
+    </section>
+
     <section class="card">
       <h3>Your Warframe Profile</h3>
       <div id="profile" class="muted">Connect to load your profile.</div>
       <button class="secondary" onclick="copyProfile()">Copy Profile for ChatGPT</button>
     </section>
+
     <p class="muted">TennoTracker · Android Mobile</p>
   </main>
+
   <script>
     let currentProfile = null;
 
+    function passwordValue() {
+      return document.getElementById("password").value;
+    }
+
+    function showFields() {
+      const action = document.getElementById("action").value;
+      document.getElementById("rankFields").hidden = action !== "rank";
+      document.getElementById("resourceFields").hidden = action !== "resource";
+      document.getElementById("inventoryFields").hidden = action !== "inventory";
+    }
+
+    function renderProfile(data) {
+      currentProfile = data;
+      const warframes = Array.isArray(data.warframes) ? data.warframes.length : 0;
+      const weapons = Array.isArray(data.weapons) ? data.weapons.length : 0;
+      const mods = Array.isArray(data.mods) ? data.mods.length : 0;
+      const quests = Array.isArray(data.completedQuests) ? data.completedQuests.length : 0;
+      const goals = Array.isArray(data.goals) ? data.goals.length : 0;
+
+      document.getElementById("profile").textContent =
+        "Platform: " + (data.platform ?? "Not recorded") +
+        "\nMastery Rank: " + (data.masteryRank ?? "Not recorded") +
+        "\nWarframes: " + warframes +
+        "\nWeapons: " + weapons +
+        "\nMods: " + mods +
+        "\nResources: " + Object.keys(data.resources ?? {}).length +
+        "\nCompleted Quests: " + quests +
+        "\nGoals: " + goals +
+        "\nLast Updated: " + (data.updatedAt ?? "Not recorded");
+    }
+
     async function loadProfile() {
-      const password = document.getElementById("password").value;
       const status = document.getElementById("status");
       const display = document.getElementById("profile");
+      const button = document.getElementById("connectButton");
+      const password = passwordValue();
 
       if (!password) {
         status.textContent = "Enter your dashboard password first.";
         return;
       }
 
+      button.disabled = true;
       status.textContent = "Connecting...";
       display.textContent = "Loading profile...";
 
@@ -93,25 +176,86 @@
           headers: { "X-Dashboard-Password": password },
           cache: "no-store"
         });
-
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Connection failed.");
 
-        currentProfile = data;
+        renderProfile(data);
         status.textContent = "Connected successfully!";
-
-        display.textContent =
-          "Platform: " + data.platform +
-          "\nMastery Rank: " + data.masteryRank +
-          "\nWarframes: " + data.warframes.length +
-          "\nWeapons: " + data.weapons.length +
-          "\nMods: " + data.mods.length +
-          "\nCompleted Quests: " + data.completedQuests.length +
-          "\nGoals: " + data.goals.length;
+        document.getElementById("updateStatus").textContent =
+          "Ready. Choose an update above.";
       } catch (error) {
         currentProfile = null;
         display.textContent = "No profile loaded.";
         status.textContent = error.message;
+        document.getElementById("updateStatus").textContent =
+          "Connect successfully before saving updates.";
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function saveUpdate() {
+      const status = document.getElementById("updateStatus");
+      const button = document.getElementById("saveButton");
+      const action = document.getElementById("action").value;
+      const password = passwordValue();
+
+      if (!currentProfile || !password) {
+        status.textContent = "Connect and load your profile first.";
+        return;
+      }
+
+      let payload;
+
+      if (action === "rank") {
+        const raw = document.getElementById("masteryRank").value;
+        const rank = Number(raw);
+        if (raw === "" || !Number.isInteger(rank) || rank < 0 || rank > 100) {
+          status.textContent = "Enter a valid Mastery Rank from 0 to 100.";
+          return;
+        }
+        payload = { action: "update_profile", changes: { masteryRank: rank } };
+      } else if (action === "resource") {
+        const resource = document.getElementById("resourceName").value.trim();
+        const raw = document.getElementById("resourceQuantity").value;
+        const quantity = Number(raw);
+        if (!resource || raw === "" || !Number.isFinite(quantity) || quantity < 0) {
+          status.textContent = "Enter a resource name and a valid quantity.";
+          return;
+        }
+        payload = { action: "update_resource", resource, quantity };
+      } else {
+        const category = document.getElementById("inventoryCategory").value;
+        const item = document.getElementById("inventoryItem").value.trim();
+        if (!item) {
+          status.textContent = "Enter an item name.";
+          return;
+        }
+        payload = { action: "add_inventory_item", category, item };
+      }
+
+      button.disabled = true;
+      status.textContent = "Saving update...";
+
+      try {
+        const response = await fetch("/api/update", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Dashboard-Password": password
+          },
+          body: JSON.stringify(payload),
+          cache: "no-store"
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Update failed.");
+
+        if (result.profile) renderProfile(result.profile);
+        status.textContent = result.message || "Update saved successfully.";
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
       }
     }
 
@@ -120,16 +264,17 @@
         alert("Please connect and load your profile first.");
         return;
       }
-
       try {
         await navigator.clipboard.writeText(
           JSON.stringify(currentProfile, null, 2)
         );
-        alert("Profile copied! You can now paste it into ChatGPT.");
+        alert("Profile copied!");
       } catch {
         alert("Copy failed. Try using your browser's secure connection.");
       }
     }
+
+    showFields();
   </script>
 </body>
 </html>
