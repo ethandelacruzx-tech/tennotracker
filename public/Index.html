@@ -3,15 +3,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111318">
   <title>TennoTracker</title>
-
   <style>
-    * {
-      box-sizing: border-box;
-    }
-
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 24px 16px;
@@ -19,21 +15,9 @@
       color: #f4f4f5;
       font-family: Arial, sans-serif;
     }
-
-    main {
-      max-width: 600px;
-      margin: auto;
-    }
-
-    h1 {
-      margin-bottom: 4px;
-    }
-
-    .subtitle {
-      color: #a1a1aa;
-      margin-top: 0;
-    }
-
+    main { max-width: 600px; margin: auto; }
+    h1 { margin-bottom: 4px; }
+    .subtitle, .muted { color: #a1a1aa; }
     .card {
       background: #20232b;
       border: 1px solid #343844;
@@ -41,119 +25,109 @@
       padding: 18px;
       margin-top: 18px;
     }
-
-    .status {
-      color: #fbbf24;
-      font-size: 14px;
-    }
-
-    button {
+    input, button {
       width: 100%;
-      padding: 15px;
-      border: 0;
+      padding: 14px;
       border-radius: 10px;
+      font-size: 15px;
+      margin-top: 10px;
+    }
+    input {
+      background: #111318;
+      color: white;
+      border: 1px solid #454957;
+    }
+    button {
+      border: 0;
       background: #a78bfa;
       color: #171321;
       font-weight: bold;
-      font-size: 16px;
-      margin-top: 12px;
       cursor: pointer;
     }
-
-    pre {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      font-size: 12px;
-      color: #d4d4d8;
-    }
-
-    .muted {
-      color: #a1a1aa;
-      font-size: 13px;
-    }
+    button.secondary { background: #343844; color: white; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+    #status { color: #fbbf24; font-size: 14px; }
   </style>
 </head>
-
 <body>
   <main>
     <h1>TennoTracker</h1>
-    <p class="subtitle">Your Warframe progression dashboard</p>
-
+    <p class="subtitle">Your Android Warframe companion</p>
     <section class="card">
-      <h3>Connection</h3>
-      <p id="status" class="status">Not connected</p>
-      <button onclick="loadProfile()">Refresh Profile</button>
-      <button onclick="copyProfile()">Copy Profile for ChatGPT</button>
+      <h3>Dashboard Access</h3>
+      <input
+        id="password"
+        type="password"
+        placeholder="Enter your dashboard password"
+        autocomplete="current-password"
+      >
+      <button onclick="loadProfile()">Connect & Refresh Profile</button>
+      <p id="status">Not connected.</p>
     </section>
-
     <section class="card">
-      <h3>Your Profile</h3>
-      <div id="profile" class="muted">
-        Your profile will appear here.
-      </div>
+      <h3>Your Warframe Profile</h3>
+      <div id="profile" class="muted">Connect to load your profile.</div>
+      <button class="secondary" onclick="copyProfile()">Copy Profile for ChatGPT</button>
     </section>
-
-    <p class="muted">
-      TennoTracker · Android Mobile
-    </p>
+    <p class="muted">TennoTracker · Android Mobile</p>
   </main>
-
   <script>
+    let currentProfile = null;
+
     async function loadProfile() {
-      document.getElementById("status").textContent =
-        "Connecting...";
+      const password = document.getElementById("password").value;
+      const status = document.getElementById("status");
+      const display = document.getElementById("profile");
+
+      if (!password) {
+        status.textContent = "Enter your dashboard password first.";
+        return;
+      }
+
+      status.textContent = "Connecting...";
+      display.textContent = "Loading profile...";
 
       try {
-        const response = await fetch("/api/profile");
+        const response = await fetch("/api/profile", {
+          method: "GET",
+          headers: { "X-Dashboard-Password": password },
+          cache: "no-store"
+        });
 
-        if (!response.ok) {
-          throw new Error("Could not retrieve profile: " + response.status);
-        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Connection failed.");
 
-        const profile = await response.json();
+        currentProfile = data;
+        status.textContent = "Connected successfully!";
 
-        window.currentProfile = profile;
-
-        document.getElementById("status").textContent =
-          "Connected successfully";
-
-        document.getElementById("profile").innerHTML = `
-          <p><b>Platform:</b> ${escapeHTML(profile.platform)}</p>
-          <p><b>Mastery Rank:</b> ${escapeHTML(profile.masteryRank)}</p>
-          <p><b>Warframes:</b> ${profile.warframes.length}</p>
-          <p><b>Weapons:</b> ${profile.weapons.length}</p>
-          <p><b>Goals:</b> ${profile.goals.length}</p>
-        `;
+        display.textContent =
+          "Platform: " + data.platform +
+          "\nMastery Rank: " + data.masteryRank +
+          "\nWarframes: " + data.warframes.length +
+          "\nWeapons: " + data.weapons.length +
+          "\nMods: " + data.mods.length +
+          "\nCompleted Quests: " + data.completedQuests.length +
+          "\nGoals: " + data.goals.length;
       } catch (error) {
-        document.getElementById("status").textContent =
-          error.message;
+        currentProfile = null;
+        display.textContent = "No profile loaded.";
+        status.textContent = error.message;
       }
     }
 
-    function escapeHTML(value) {
-      return String(value ?? "").replace(/[&<>"']/g, char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#039;"
-      })[char]);
-    }
-
     async function copyProfile() {
-      if (!window.currentProfile) {
-        alert("Please refresh your profile first.");
+      if (!currentProfile) {
+        alert("Please connect and load your profile first.");
         return;
       }
 
       try {
         await navigator.clipboard.writeText(
-          JSON.stringify(window.currentProfile, null, 2)
+          JSON.stringify(currentProfile, null, 2)
         );
-
-        alert("Profile copied! Paste it into ChatGPT.");
+        alert("Profile copied! You can now paste it into ChatGPT.");
       } catch {
-        alert("Copy failed. Please try again.");
+        alert("Copy failed. Try using your browser's secure connection.");
       }
     }
   </script>
