@@ -3,18 +3,29 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
+// ==========================================
+// ENVIRONMENT CONFIGURATION
+// ==========================================
+
 interface Env {
   TENNO_DB: KVNamespace;
   MCP_API_KEY: string;
 }
 
+// ==========================================
+// MCP SERVER
+// ==========================================
+
 function createServer(env: Env) {
   const server = new McpServer({
     name: "tennotracker",
-    version: "1.0.0"
+    version: "1.1.0"
   });
 
-  // Retrieve saved player information
+  // ----------------------------------------
+  // TOOL 1: GET PLAYER PROFILE
+  // ----------------------------------------
+
   server.registerTool(
     "get_profile",
     {
@@ -26,15 +37,20 @@ function createServer(env: Env) {
       const profile = await env.TENNO_DB.get("profile/current");
 
       return {
-        content: [{
-          type: "text",
-          text: profile ?? "No player profile saved yet."
-        }]
+        content: [
+          {
+            type: "text",
+            text: profile ?? "No player profile saved yet."
+          }
+        ]
       };
     }
   );
 
-  // Save or update player information
+  // ----------------------------------------
+  // TOOL 2: SAVE PLAYER PROFILE
+  // ----------------------------------------
+
   server.registerTool(
     "save_profile",
     {
@@ -65,15 +81,20 @@ function createServer(env: Env) {
       );
 
       return {
-        content: [{
-          type: "text",
-          text: "Warframe profile successfully updated."
-        }]
+        content: [
+          {
+            type: "text",
+            text: "Warframe profile successfully updated."
+          }
+        ]
       };
     }
   );
 
-  // Retrieve live public Warframe activities
+  // ----------------------------------------
+  // TOOL 3: GET LIVE WARFRAME ACTIVITIES
+  // ----------------------------------------
+
   server.registerTool(
     "get_live_activities",
     {
@@ -86,7 +107,7 @@ function createServer(env: Env) {
         "https://api.warframestat.us/pc?language=en",
         {
           headers: {
-            "Accept": "application/json"
+            Accept: "application/json"
           }
         }
       );
@@ -114,10 +135,12 @@ function createServer(env: Env) {
       };
 
       return {
-        content: [{
-          type: "text",
-          text: JSON.stringify(activities, null, 2)
-        }]
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(activities, null, 2)
+          }
+        ]
       };
     }
   );
@@ -125,25 +148,95 @@ function createServer(env: Env) {
   return server;
 }
 
+// ==========================================
+// CLOUDFLARE WORKER
+// ==========================================
+
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<Response> {
+
     const url = new URL(request.url);
 
+    // --------------------------------------
+    // PUBLIC HEALTH CHECK
+    // --------------------------------------
+
     if (url.pathname === "/health") {
-      return new Response("TennoTracker is online.");
+      return new Response("TennoTracker is online.", {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain",
+          "Cache-Control": "no-store"
+        }
+      });
     }
+
+    // --------------------------------------
+    // AUTHENTICATION
+    // --------------------------------------
 
     if (
       !env.MCP_API_KEY ||
       request.headers.get("Authorization") !==
         `Bearer ${env.MCP_API_KEY}`
     ) {
-      return new Response("Unauthorized", { status: 401 });
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: {
+          "Content-Type": "text/plain",
+          "Cache-Control": "no-store"
+        }
+      });
     }
+
+    // --------------------------------------
+    // READ-ONLY PROFILE JSON EXPORT
+    // --------------------------------------
+
+    if (
+      url.pathname === "/export/profile" &&
+      request.method === "GET"
+    ) {
+      const profile = await env.TENNO_DB.get("profile/current");
+
+      if (!profile) {
+        return new Response(
+          JSON.stringify({
+            error: "No profile saved yet."
+          }),
+          {
+            status: 404,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store"
+            }
+          }
+        );
+      }
+
+      return new Response(profile, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store"
+        }
+      });
+    }
+
+    // --------------------------------------
+    // MCP ENDPOINT
+    // --------------------------------------
 
     return createMcpHandler(
       () => createServer(env),
-      { route: "/mcp", responseMode: "json" }
+      {
+        route: "/mcp",
+        responseMode: "json"
+      }
     )(request, env, ctx);
   }
 };
