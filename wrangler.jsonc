@@ -13,5 +13,9 @@
       "binding": "TENNO_DB",
       "id": "072d6a3d909741908c95c6f219ad98cd"
     }
-  ]
+  ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  }
 }
