@@ -10,6 +10,8 @@ import { z } from "zod";
 interface Env {
   TENNO_DB: KVNamespace;
   MCP_API_KEY: string;
+  DASHBOARD_PASSWORD: string;
+  ASSETS: Fetcher;
 }
 
 // ==========================================
@@ -19,7 +21,7 @@ interface Env {
 function createServer(env: Env) {
   const server = new McpServer({
     name: "tennotracker",
-    version: "1.3.0"
+    version: "1.4.0"
   });
 
   // TOOL 1: GET PLAYER PROFILE
@@ -159,28 +161,90 @@ export default {
       });
     }
 
-    // AUTHENTICATION
+    // DASHBOARD PROFILE API
 
     if (
-      !env.MCP_API_KEY ||
-      request.headers.get("Authorization") !==
-        `Bearer ${env.MCP_API_KEY}`
+      url.pathname === "/api/profile" &&
+      request.method === "GET"
     ) {
-      return new Response("Unauthorized", {
-        status: 401,
-        headers: {
-          "Content-Type": "text/plain",
-          "Cache-Control": "no-store"
+      if (
+        !env.DASHBOARD_PASSWORD ||
+        request.headers.get("X-Dashboard-Password") !==
+          env.DASHBOARD_PASSWORD
+      ) {
+        return new Response(
+          JSON.stringify({
+            error: "Incorrect dashboard password."
+          }),
+          {
+            status: 401,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store"
+            }
+          }
+        );
+      }
+
+      try {
+        const profile = await env.TENNO_DB.get("profile/current");
+
+        if (!profile) {
+          return new Response(
+            JSON.stringify({
+              error: "No profile saved yet."
+            }),
+            {
+              status: 404,
+              headers: {
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store"
+              }
+            }
+          );
         }
-      });
+
+        return new Response(profile, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          }
+        });
+
+      } catch {
+        return new Response(
+          JSON.stringify({
+            error: "Could not read the Warframe profile."
+          }),
+          {
+            status: 500,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store"
+            }
+          }
+        );
+      }
     }
 
     // CHATGPT PROFILE EXPORT
+    // PRESERVES EXISTING BEARER AUTHENTICATION
 
     if (
       url.pathname === "/export/profile" &&
       request.method === "GET"
     ) {
+      if (
+        !env.MCP_API_KEY ||
+        request.headers.get("Authorization") !==
+          `Bearer ${env.MCP_API_KEY}`
+      ) {
+        return new Response("Unauthorized", {
+          status: 401
+        });
+      }
+
       const profile = await env.TENNO_DB.get("profile/current");
 
       if (!profile) {
@@ -208,13 +272,30 @@ export default {
     }
 
     // MCP ENDPOINT FOR CLAUDE
+    // PRESERVES EXISTING BEARER AUTHENTICATION
 
-    return createMcpHandler(
-      () => createServer(env),
-      {
-        route: "/mcp",
-        responseMode: "json"
+    if (url.pathname === "/mcp") {
+      if (
+        !env.MCP_API_KEY ||
+        request.headers.get("Authorization") !==
+          `Bearer ${env.MCP_API_KEY}`
+      ) {
+        return new Response("Unauthorized", {
+          status: 401
+        });
       }
-    )(request, env, ctx);
+
+      return createMcpHandler(
+        () => createServer(env),
+        {
+          route: "/mcp",
+          responseMode: "json"
+        }
+      )(request, env, ctx);
+    }
+
+    // SERVE THE PUBLIC DASHBOARD
+
+    return env.ASSETS.fetch(request);
   }
 };
