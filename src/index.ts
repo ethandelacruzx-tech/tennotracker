@@ -14,14 +14,54 @@ interface Env {
   ASSETS: Fetcher;
 }
 
+type Profile = Record<string, any>;
+
+const PROFILE_KEY = "profile/current";
+
 // ==========================================
-// MCP SERVER FOR CLAUDE
+// PROFILE STORAGE HELPERS
+// ==========================================
+
+async function readProfile(env: Env): Promise<Profile> {
+  const saved = await env.TENNO_DB.get(PROFILE_KEY);
+
+  if (!saved) {
+    throw new Error("No saved Warframe profile found.");
+  }
+
+  const profile: unknown = JSON.parse(saved);
+
+  if (
+    typeof profile !== "object" ||
+    profile === null ||
+    Array.isArray(profile)
+  ) {
+    throw new Error("Saved profile has an invalid format.");
+  }
+
+  return profile as Profile;
+}
+
+async function writeProfile(
+  env: Env,
+  profile: Profile
+): Promise<void> {
+  profile.updatedAt = new Date().toISOString();
+
+  await env.TENNO_DB.put(
+    PROFILE_KEY,
+    JSON.stringify(profile)
+  );
+}
+
+// ==========================================
+// MCP SERVER
 // ==========================================
 
 function createServer(env: Env) {
   const server = new McpServer({
     name: "tennotracker",
-    version: "1.4.0"
+    version: "1.5.0"
   });
 
   // TOOL 1: GET PLAYER PROFILE
@@ -30,11 +70,11 @@ function createServer(env: Env) {
     "get_profile",
     {
       description:
-        "Retrieve the player's saved Warframe progression, equipment and goals.",
+        "Retrieve the complete saved Warframe profile, including inventory, resources, quests and goals.",
       inputSchema: z.object({})
     },
     async () => {
-      const profile = await env.TENNO_DB.get("profile/current");
+      const profile = await env.TENNO_DB.get(PROFILE_KEY);
 
       return {
         content: [{
@@ -45,53 +85,244 @@ function createServer(env: Env) {
     }
   );
 
-  // TOOL 2: SAVE PLAYER PROFILE
+  // TOOL 2: SAFE PROFILE SAVE / MERGE
 
   server.registerTool(
     "save_profile",
     {
       description:
-        "Save or update the player's Warframe progression record.",
+        "Update specified profile fields. Unspecified fields are preserved. Resource changes are merged. Inventory arrays are replaced only when explicitly supplied.",
       inputSchema: z.object({
         playerName: z.string().max(50).optional(),
-        platform: z.string().max(30).default("Android Mobile"),
-        masteryRank: z.number().int().min(0).max(100),
-        warframes: z.array(z.string().max(100)).max(100).default([]),
-        weapons: z.array(z.string().max(100)).max(300).default([]),
-        mods: z.array(z.string().max(100)).max(500).default([]),
-        resources: z.record(z.string(), z.number().min(0)).default({}),
-        completedQuests: z.array(z.string().max(150)).max(200).default([]),
-        goals: z.array(z.string().max(200)).max(50).default([]),
-        notes: z.string().max(3000).default("")
+        platform: z.string().max(30).optional(),
+        masteryRank: z.number().int().min(0).max(100).optional(),
+        warframes: z.array(z.unknown()).max(100).optional(),
+        weapons: z.array(z.unknown()).max(300).optional(),
+        mods: z.array(z.unknown()).max(500).optional(),
+        resources: z.record(
+          z.string(),
+          z.number().finite().min(0)
+        ).optional(),
+        completedQuests: z.array(z.unknown()).max(200).optional(),
+        goals: z.array(z.unknown()).max(50).optional(),
+        notes: z.string().max(3000).optional()
       })
     },
-    async (data) => {
-      const record = {
-        ...data,
-        updatedAt: new Date().toISOString()
-      };
+    async (changes) => {
+      const profile = await readProfile(env);
 
-      await env.TENNO_DB.put(
-        "profile/current",
-        JSON.stringify(record)
-      );
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) continue;
+
+        if (key === "resources") {
+          profile.resources = {
+            ...(profile.resources ?? {}),
+            ...(value as Record<string, number>)
+          };
+        } else {
+          profile[key] = value;
+        }
+      }
+
+      await writeProfile(env, profile);
 
       return {
         content: [{
           type: "text",
-          text: "Warframe profile successfully updated."
+          text: "Profile updated. Unspecified fields and resources were preserved."
         }]
       };
     }
   );
 
-  // TOOL 3: GET LIVE WARFRAME ACTIVITIES
+  // TOOL 3: UPDATE BASIC PROFILE INFORMATION
+
+  server.registerTool(
+    "update_profile",
+    {
+      description:
+        "Change only specified basic profile information, such as Mastery Rank or platform. Inventory remains untouched.",
+      inputSchema: z.object({
+        playerName: z.string().max(50).optional(),
+        platform: z.string().max(30).optional(),
+        masteryRank: z.number().int().min(0).max(100).optional(),
+        notes: z.string().max(3000).optional()
+      })
+    },
+    async (changes) => {
+      const profile = await readProfile(env);
+
+      for (const [key, value] of Object.entries(changes)) {
+        if (value !== undefined) {
+          profile[key] = value;
+        }
+      }
+
+      await writeProfile(env, profile);
+
+      return {
+        content: [{
+          type: "text",
+          text: "Profile information updated. Inventory and resources preserved."
+        }]
+      };
+    }
+  );
+
+  // TOOL 4: ADD AN INVENTORY ITEM
+
+  server.registerTool(
+    "add_inventory_item",
+    {
+      description:
+        "Add one item to an inventory category without replacing existing items. Supports strings and structured item records.",
+      inputSchema: z.object({
+        category: z.enum([
+          "warframes",
+          "weapons",
+          "mods",
+          "completedQuests",
+          "goals"
+        ]),
+        item: z.union([
+          z.string().max(200),
+          z.record(z.string(), z.unknown())
+        ])
+      })
+    },
+    async ({ category, item }) => {
+      const profile = await readProfile(env);
+
+      if (profile[category] === undefined) {
+        profile[category] = [];
+      }
+
+      if (!Array.isArray(profile[category])) {
+        throw new Error(
+          `The saved ${category} field is not an array. No changes made.`
+        );
+      }
+
+      const duplicate = profile[category].some(
+        (existing: unknown) =>
+          JSON.stringify(existing) === JSON.stringify(item)
+      );
+
+      if (duplicate) {
+        return {
+          content: [{
+            type: "text",
+            text: "That exact item already exists. No changes made."
+          }]
+        };
+      }
+
+      profile[category].push(item);
+
+      await writeProfile(env, profile);
+
+      return {
+        content: [{
+          type: "text",
+          text: `Item successfully added to ${category}. Existing items preserved.`
+        }]
+      };
+    }
+  );
+
+  // TOOL 5: UPDATE AN EXISTING INVENTORY ITEM
+
+  server.registerTool(
+    "update_inventory_item",
+    {
+      description:
+        "Replace one existing inventory entry by its zero-based position. All other entries remain unchanged.",
+      inputSchema: z.object({
+        category: z.enum([
+          "warframes",
+          "weapons",
+          "mods",
+          "completedQuests",
+          "goals"
+        ]),
+        index: z.number().int().min(0),
+        item: z.union([
+          z.string().max(200),
+          z.record(z.string(), z.unknown())
+        ])
+      })
+    },
+    async ({ category, index, item }) => {
+      const profile = await readProfile(env);
+
+      if (!Array.isArray(profile[category])) {
+        throw new Error(`Invalid inventory category: ${category}`);
+      }
+
+      if (index >= profile[category].length) {
+        throw new Error("Item position does not exist. No changes made.");
+      }
+
+      profile[category][index] = item;
+
+      await writeProfile(env, profile);
+
+      return {
+        content: [{
+          type: "text",
+          text: `Inventory entry ${index} in ${category} successfully updated.`
+        }]
+      };
+    }
+  );
+
+  // TOOL 6: UPDATE ONE RESOURCE QUANTITY
+
+  server.registerTool(
+    "update_resource",
+    {
+      description:
+        "Change the quantity of one resource without replacing other resource records.",
+      inputSchema: z.object({
+        resource: z.string().min(1).max(100),
+        quantity: z.number().finite().min(0)
+      })
+    },
+    async ({ resource, quantity }) => {
+      const profile = await readProfile(env);
+
+      if (profile.resources === undefined) {
+        profile.resources = {};
+      }
+
+      if (
+        typeof profile.resources !== "object" ||
+        profile.resources === null ||
+        Array.isArray(profile.resources)
+      ) {
+        throw new Error("Saved resource data has an invalid format.");
+      }
+
+      profile.resources[resource] = quantity;
+
+      await writeProfile(env, profile);
+
+      return {
+        content: [{
+          type: "text",
+          text: `${resource} updated to ${quantity}. Other resources preserved.`
+        }]
+      };
+    }
+  );
+
+  // TOOL 7: GET LIVE WARFRAME ACTIVITIES
 
   server.registerTool(
     "get_live_activities",
     {
       description:
-        "Retrieve current public Warframe world activities, fissures, alerts, invasions and events.",
+        "Retrieve current public Warframe alerts, fissures, invasions, sorties, events and other world activities.",
       inputSchema: z.object({})
     },
     async () => {
@@ -187,7 +418,7 @@ export default {
       }
 
       try {
-        const profile = await env.TENNO_DB.get("profile/current");
+        const profile = await env.TENNO_DB.get(PROFILE_KEY);
 
         if (!profile) {
           return new Response(
@@ -228,7 +459,7 @@ export default {
       }
     }
 
-    // CHATGPT PROFILE EXPORT
+    // AUTHENTICATED PROFILE EXPORT
 
     if (
       url.pathname === "/export/profile" &&
@@ -240,11 +471,14 @@ export default {
           `Bearer ${env.MCP_API_KEY}`
       ) {
         return new Response("Unauthorized", {
-          status: 401
+          status: 401,
+          headers: {
+            "Cache-Control": "no-store"
+          }
         });
       }
 
-      const profile = await env.TENNO_DB.get("profile/current");
+      const profile = await env.TENNO_DB.get(PROFILE_KEY);
 
       if (!profile) {
         return new Response(
@@ -270,7 +504,7 @@ export default {
       });
     }
 
-    // MCP ENDPOINT FOR CLAUDE
+    // AUTHENTICATED MCP ENDPOINT
 
     if (url.pathname === "/mcp") {
       if (
@@ -279,7 +513,10 @@ export default {
           `Bearer ${env.MCP_API_KEY}`
       ) {
         return new Response("Unauthorized", {
-          status: 401
+          status: 401,
+          headers: {
+            "Cache-Control": "no-store"
+          }
         });
       }
 
@@ -292,7 +529,7 @@ export default {
       )(request, env, ctx);
     }
 
-    // HOMEPAGE: OPEN INDEX.HTML AUTOMATICALLY
+    // DASHBOARD HOMEPAGE
 
     if (url.pathname === "/") {
       return env.ASSETS.fetch(
@@ -300,7 +537,7 @@ export default {
       );
     }
 
-    // SERVE OTHER WEBSITE FILES
+    // OTHER DASHBOARD ASSETS
 
     return env.ASSETS.fetch(request);
   }
