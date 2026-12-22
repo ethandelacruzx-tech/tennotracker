@@ -19,7 +19,7 @@ interface Env {
 function createServer(env: Env) {
   const server = new McpServer({
     name: "tennotracker",
-    version: "1.2.0"
+    version: "1.3.0"
   });
 
   // TOOL 1: GET PLAYER PROFILE
@@ -27,7 +27,8 @@ function createServer(env: Env) {
   server.registerTool(
     "get_profile",
     {
-      description: "Retrieve the player's saved Warframe progression, equipment and goals.",
+      description:
+        "Retrieve the player's saved Warframe progression, equipment and goals.",
       inputSchema: z.object({})
     },
     async () => {
@@ -47,7 +48,8 @@ function createServer(env: Env) {
   server.registerTool(
     "save_profile",
     {
-      description: "Save or update the player's Warframe progression record.",
+      description:
+        "Save or update the player's Warframe progression record.",
       inputSchema: z.object({
         playerName: z.string().max(50).optional(),
         platform: z.string().max(30).default("Android Mobile"),
@@ -86,7 +88,8 @@ function createServer(env: Env) {
   server.registerTool(
     "get_live_activities",
     {
-      description: "Retrieve current public Warframe world activities, fissures, alerts, invasions and events.",
+      description:
+        "Retrieve current public Warframe world activities, fissures, alerts, invasions and events.",
       inputSchema: z.object({})
     },
     async () => {
@@ -172,61 +175,21 @@ export default {
       });
     }
 
-    // CHATGPT EXPORT DIAGNOSTIC
+    // CHATGPT PROFILE EXPORT
 
     if (
       url.pathname === "/export/profile" &&
       request.method === "GET"
     ) {
-      try {
-        const bindingExists = !!env.TENNO_DB;
+      const profile = await env.TENNO_DB.get("profile/current");
 
-        if (!bindingExists) {
-          return new Response(
-            JSON.stringify({
-              error: "TENNO_DB binding is missing.",
-              bindingExists: false
-            }),
-            {
-              status: 500,
-              headers: {
-                "Content-Type": "application/json",
-                "Cache-Control": "no-store"
-              }
-            }
-          );
-        }
-
-        const profile = await env.TENNO_DB.get("profile/current");
-
+      if (!profile) {
         return new Response(
           JSON.stringify({
-            bindingExists: true,
-            profileFound: profile !== null,
-            profileLength: profile?.length ?? 0,
-            message: profile
-              ? "Profile successfully located."
-              : "The Worker cannot find profile/current."
+            error: "No profile saved yet."
           }),
           {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json",
-              "Cache-Control": "no-store"
-            }
-          }
-        );
-
-      } catch (error) {
-        return new Response(
-          JSON.stringify({
-            error: "KV diagnostic failed.",
-            details: error instanceof Error
-              ? error.message
-              : String(error)
-          }),
-          {
-            status: 500,
+            status: 404,
             headers: {
               "Content-Type": "application/json",
               "Cache-Control": "no-store"
@@ -234,6 +197,14 @@ export default {
           }
         );
       }
+
+      return new Response(profile, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store"
+        }
+      });
     }
 
     // MCP ENDPOINT FOR CLAUDE
