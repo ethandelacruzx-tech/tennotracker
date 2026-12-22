@@ -112,6 +112,23 @@
       <p id="updateStatus">Connect to your profile before saving updates.</p>
     </section>
 
+
+    <section class="card">
+      <h3>Warframe Intelligence</h3>
+      <p class="hint">Run account analysis and planning tools using your saved profile. These reports do not change your inventory.</p>
+      <label for="intelligenceTool">Choose a report</label>
+      <select id="intelligenceTool">
+        <option value="analyze_account">Account analysis</option>
+        <option value="get_equipment_recommendations">Equipment recommendations</option>
+        <option value="get_progression_plan">Progression plan</option>
+        <option value="get_prime_farming_plan">Prime farming plan</option>
+        <option value="get_platinum_farming_plan">Platinum farming plan</option>
+      </select>
+      <button id="intelligenceButton" onclick="runIntelligence()">Run Report</button>
+      <p id="intelligenceStatus" class="hint">Connect to your profile before running a report.</p>
+      <pre id="intelligenceOutput" class="muted">Your report will appear here.</pre>
+    </section>
+
     <section class="card">
       <h3>Your Warframe Profile</h3>
       <div id="profile" class="muted">Connect to load your profile.</div>
@@ -253,6 +270,44 @@
         if (result.profile) renderProfile(result.profile);
         status.textContent = result.message || "Update saved successfully.";
       } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+
+    async function runIntelligence() {
+      const password = passwordValue();
+      const status = document.getElementById("intelligenceStatus");
+      const output = document.getElementById("intelligenceOutput");
+      const button = document.getElementById("intelligenceButton");
+      if (!currentProfile || !password) {
+        status.textContent = "Connect and load your profile first.";
+        return;
+      }
+
+      button.disabled = true;
+      status.textContent = "Generating report...";
+      output.textContent = "Please wait...";
+      try {
+        const response = await fetch("/api/intelligence", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Dashboard-Password": password
+          },
+          body: JSON.stringify({
+            tool: document.getElementById("intelligenceTool").value
+          }),
+          cache: "no-store"
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Report failed.");
+        output.textContent = JSON.stringify(result, null, 2);
+        status.textContent = "Report generated successfully.";
+      } catch (error) {
+        output.textContent = "No report generated.";
         status.textContent = error.message;
       } finally {
         button.disabled = false;
