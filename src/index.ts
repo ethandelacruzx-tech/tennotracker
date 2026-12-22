@@ -15,7 +15,7 @@ interface Env {
 }
 
 // ==========================================
-// MCP SERVER
+// MCP SERVER FOR CLAUDE
 // ==========================================
 
 function createServer(env: Env) {
@@ -229,7 +229,6 @@ export default {
     }
 
     // CHATGPT PROFILE EXPORT
-    // PRESERVES EXISTING BEARER AUTHENTICATION
 
     if (
       url.pathname === "/export/profile" &&
@@ -272,7 +271,6 @@ export default {
     }
 
     // MCP ENDPOINT FOR CLAUDE
-    // PRESERVES EXISTING BEARER AUTHENTICATION
 
     if (url.pathname === "/mcp") {
       if (
@@ -294,7 +292,15 @@ export default {
       )(request, env, ctx);
     }
 
-    // SERVE THE PUBLIC DASHBOARD
+    // HOMEPAGE: OPEN INDEX.HTML AUTOMATICALLY
+
+    if (url.pathname === "/") {
+      return env.ASSETS.fetch(
+        new URL("/index.html", request.url)
+      );
+    }
+
+    // SERVE OTHER WEBSITE FILES
 
     return env.ASSETS.fetch(request);
   }
